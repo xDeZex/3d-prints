@@ -1,0 +1,5 @@
+Flattened from OrcaSlicer v2.5.3 resources/profiles (Creality vendor 02.03.02.90) for slice.sh.
+Edits: machine.json drops retraction_distances_when_cut (vendor value 28, the CLI rejects > 18).
+It affects only multi-colour filament changes: slice multi-colour jobs in the GUI, not with slice.sh.
+machine.json time_lapse_gcode is empty (vendor value parked the head at X267 every layer).
+All values must be JSON strings (or arrays of strings); a bare number is silently ignored.

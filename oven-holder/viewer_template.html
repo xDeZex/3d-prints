@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<link rel="icon" href="data:,">
+<title>Oven tablet holder, draft 2</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;font:14px sans-serif;background:#f4f4f2;color:#111}
+body{display:flex;flex-direction:column}
+#stage{flex:1;position:relative;min-height:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+.lab{position:absolute;pointer-events:none;font-weight:bold;transform:translate(-50%,-50%);white-space:nowrap;text-shadow:0 0 3px #fff,0 0 3px #fff}
+#panel{padding:8px 10px;background:#fff;border-top:1px solid #ccc;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
+button{font:inherit;padding:7px 14px}
+.slide{display:flex;flex-direction:column;flex:1 1 260px}
+input[type=range]{width:100%;height:30px}
+.sw{display:inline-block;width:11px;height:11px;margin-right:5px}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="panel">
+  <div><button data-v="iso">Iso</button> <button data-v="front">Front</button> <button data-v="side">Side</button> <button data-v="top">Top</button></div>
+  <label><input type="checkbox" id="tablet" checked> Tablet</label>
+  <label><input type="checkbox" id="glass" checked> Oven glass</label>
+  <label class="slide"><span><span class="sw" style="background:#f2731a"></span><span id="ct"></span></span><input type="range" id="clamp" min="-200" max="0" step="0.5" value="0"></label>
+  <label class="slide"><span><span class="sw" style="background:#33b34d"></span><span id="pt"></span></span><input type="range" id="plain" min="-205" max="205" step="1"></label>
+  <div style="color:#666">Drag: rotate. Wheel / pinch: zoom. Right-drag or two fingers: pan.</div>
+</div>
+<script>
+"use strict";
+const MESHES = /*MESHES*/null, CFG = /*CFG*/null;
+const $ = id => document.getElementById(id);
+const view = $("c"), stage = $("stage");
+// WebGL draws off screen and is copied to the visible 2D canvas: Firefox screenshots come out empty for an on-page WebGL canvas
+const canvas = document.createElement("canvas"), out = view.getContext("2d");
+const gl = canvas.getContext("webgl", {alpha: false, antialias: true, preserveDrawingBuffer: true});
+if (!gl) { stage.textContent = "WebGL is not available in this browser."; throw new Error("no WebGL"); }
+
+function shader(type, text) {
+  const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER,
+  "attribute vec3 p,n;uniform mat4 m;uniform vec3 off;varying vec3 vn;void main(){vn=n;gl_Position=m*vec4(p+off,1.0);}"));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER,
+  "precision mediump float;uniform vec4 col;uniform vec3 light;uniform float lit;varying vec3 vn;" +
+  "void main(){float d=mix(1.0,0.45+0.55*abs(dot(normalize(vn+vec3(1e-6)),light)),lit);gl_FragColor=vec4(col.rgb*d,col.a);}"));
+gl.linkProgram(prog); gl.useProgram(prog);
+const loc = {p: gl.getAttribLocation(prog, "p"), n: gl.getAttribLocation(prog, "n")};
+for (const u of ["m", "off", "col", "light", "lit"]) loc[u] = gl.getUniformLocation(prog, u);
+
+const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+const add = (a, b, k = 1) => [a[0]+k*b[0], a[1]+k*b[1], a[2]+k*b[2]];
+const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const norm = a => { const l = Math.hypot(...a) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+
+function buffers(pos) {
+  const nor = new Float32Array(pos.length);
+  for (let i = 0; i + 8 < pos.length; i += 9) {
+    const a = pos.subarray(i, i+3), n = norm(cross(sub(pos.subarray(i+3, i+6), a), sub(pos.subarray(i+6, i+9), a)));
+    for (let k = 0; k < 3; k++) nor.set(n, i + 3*k);
+  }
+  const make = d => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); return b; };
+  return {p: make(pos), n: make(nor), count: pos.length / 3};
+}
+const mesh = {};
+for (const [name, b64] of Object.entries(MESHES))
+  mesh[name] = buffers(new Float32Array(Uint8Array.from(atob(b64), c => c.charCodeAt(0)).buffer));
+
+// axes from the door centre on the handle bar
+const AX = [
+  {end: [110, 0, 0], col: [0.85, 0.1, 0.1, 1], text: "X: along the handle bar (right)"},
+  {end: [0, 90, 0], col: [0.1, 0.55, 0.1, 1], text: "Y: into the oven (glass)"},
+  {end: [0, 0, 130], col: [0.1, 0.25, 0.9, 1], text: "Z: up"}];
+for (const a of AX) {
+  a.buf = buffers(new Float32Array([0, 0, 0, ...a.end]));
+  a.el = document.createElement("div"); a.el.className = "lab"; a.el.textContent = a.text;
+  a.el.style.color = `rgb(${a.col.slice(0, 3).map(v => v*255|0)})`; stage.appendChild(a.el);
+}
+
+const VIEWS = {iso: [35, 22], front: [0, 0], side: [90, 0], top: [0, 90]};
+const cam = {};
+function setView(name) {
+  const [yaw, pitch] = VIEWS[name];
+  const aspect = stage.clientWidth / Math.max(1, stage.clientHeight);
+  Object.assign(cam, {yaw: yaw*Math.PI/180, pitch: pitch*Math.PI/180,
+    target: name === "side" ? [CFG.xs, 0, 30] : [CFG.tabCx - 20, 0, 25],
+    dist: (name === "side" ? 420 : 720) * Math.max(1, 1.25 / aspect)});
+  draw();
+}
+function basis() {
+  const {yaw: y, pitch: p} = cam;
+  const back = [Math.sin(y)*Math.cos(p), -Math.cos(y)*Math.cos(p), Math.sin(p)];
+  const right = [Math.cos(y), Math.sin(y), 0];
+  return {back, right, up: cross(back, right)};
+}
+const TAN = Math.tan(15*Math.PI/180);
+let mvp;
+function matrix() {
+  const {back: b, right: r, up: u} = basis(), eye = add(cam.target, b, cam.dist);
+  const f = 1/TAN, asp = canvas.width/canvas.height, near = 2, far = 6000;
+  const view = [[...r, -dot(r, eye)], [...u, -dot(u, eye)], [...b, -dot(b, eye)], [0, 0, 0, 1]];
+  const proj = [[f/asp, 0, 0, 0], [0, f, 0, 0], [0, 0, (far+near)/(near-far), 2*far*near/(near-far)], [0, 0, -1, 0]];
+  const out = new Float32Array(16);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++)
+    out[j*4+i] = proj[i][0]*view[0][j] + proj[i][1]*view[1][j] + proj[i][2]*view[2][j] + proj[i][3]*view[3][j];
+  return out;
+}
+
+function put(buf, col, off = [0, 0, 0], mode = gl.TRIANGLES, lit = 1) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf.p); gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf.n); gl.enableVertexAttribArray(loc.n); gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 0, 0);
+  gl.uniform4fv(loc.col, col); gl.uniform3fv(loc.off, off); gl.uniform1f(loc.lit, lit);
+  gl.drawArrays(mode, 0, buf.count);
+}
+
+const clampOff = () => +$("clamp").value;
+let queued = false;
+function draw() { if (!queued) { queued = true; requestAnimationFrame(render); } }
+function render() {
+  queued = false;
+  const d = window.devicePixelRatio || 1, w = Math.round(stage.clientWidth*d), h = Math.round(stage.clientHeight*d);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h); gl.clearColor(0.957, 0.957, 0.95, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  mvp = matrix(); gl.uniformMatrix4fv(loc.m, false, mvp);
+  const {back, right, up} = basis();
+  gl.uniform3fv(loc.light, norm(add(add(back, up, 0.6), right, 0.35)));
+  gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true);
+  const off = -clampOff() >= CFG.reach;
+  put(mesh.bar, [0.78, 0.78, 0.81, 1]);
+  put(mesh.standoffs, off ? [0.85, 0.68, 0.1, 1] : [0.42, 0.42, 0.46, 1]);
+  put(mesh.clamp, [0.95, 0.45, 0.1, 1], [clampOff(), 0, 0]);
+  put(mesh.plain, [0.2, 0.7, 0.3, 1], [+$("plain").value, 0, 0]);
+  if ($("tablet").checked) { put(mesh.tablet, [0.15, 0.35, 0.8, 1]); put(mesh.screen, [0.06, 0.09, 0.18, 1]); }
+  if ($("glass").checked) {
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    put(mesh.glass, [0.45, 0.75, 0.82, 0.25]); gl.depthMask(true); gl.disable(gl.BLEND);
+  }
+  gl.disable(gl.DEPTH_TEST);
+  for (const a of AX) {
+    put(a.buf, a.col, [0, 0, 0], gl.LINES, 0);
+    const [x, y, z] = a.end.map(v => v*1.08);
+    const q = [0, 1, 3].map(i => mvp[i]*x + mvp[4+i]*y + mvp[8+i]*z + mvp[12+i]);
+    const sx = (q[0]/q[2]+1)/2*stage.clientWidth, sy = (1-q[1]/q[2])/2*stage.clientHeight;
+    a.el.style.display = q[2] > 0 ? "" : "none";
+    const half = a.el.offsetWidth/2;
+    a.el.style.left = Math.min(Math.max(sx, half), stage.clientWidth-half) + "px"; a.el.style.top = sy + "px";
+  }
+  if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
+  out.drawImage(canvas, 0, 0);
+}
+
+function labels(moved) {
+  // the two clips cannot occupy the same stretch of bar
+  const limit = CFG.xc + clampOff() - CFG.clipW;
+  if (+$("plain").value > limit) $("plain").value = Math.floor(limit);
+  const off = -clampOff();
+  $("ct").textContent = "Standoff holder: " + (off === 0 ? "clamped on the right standoff"
+    : off < CFG.reach ? `${off} mm out, ${(CFG.reach-off).toFixed(1)} mm of jaw still on the standoff`
+    : `${off} mm off the standoff: free to swing`);
+  $("pt").textContent = `Plain holder: ${$("plain").value} mm from the door centre`;
+  draw();
+}
+$("plain").value = CFG.plainX;
+for (const id of ["clamp", "plain"]) $(id).addEventListener("input", labels);
+for (const id of ["tablet", "glass"]) $(id).addEventListener("change", draw);
+for (const b of document.querySelectorAll("button")) b.addEventListener("click", () => setView(b.dataset.v));
+
+function zoom(f) { cam.dist = Math.min(3000, Math.max(60, cam.dist*f)); draw(); }
+function pan(dx, dy) {
+  const {right, up} = basis(), k = 2*cam.dist*TAN/stage.clientHeight;
+  cam.target = add(add(cam.target, right, -dx*k), up, dy*k); draw();
+}
+const pts = new Map();
+view.addEventListener("pointerdown", e => {
+  e.preventDefault(); try { view.setPointerCapture(e.pointerId); } catch (_) {}
+  pts.set(e.pointerId, {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.button === 1 || e.shiftKey});
+});
+for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) view.addEventListener(t, e => pts.delete(e.pointerId));
+view.addEventListener("pointermove", e => {
+  const q = pts.get(e.pointerId); if (!q) return;
+  const dx = e.clientX - q.x, dy = e.clientY - q.y;
+  if (pts.size === 1) {
+    if (q.pan) pan(dx, dy);
+    else { cam.yaw -= dx*0.008; cam.pitch = Math.min(Math.PI/2, Math.max(-Math.PI/2, cam.pitch + dy*0.008)); draw(); }
+  } else if (pts.size === 2) {
+    const o = [...pts.values()].find(v => v !== q);
+    const before = Math.hypot(q.x-o.x, q.y-o.y), after = Math.hypot(e.clientX-o.x, e.clientY-o.y);
+    pan(dx/2, dy/2);
+    if (before > 5 && after > 5) zoom(before/after);
+  }
+  q.x = e.clientX; q.y = e.clientY;
+});
+view.addEventListener("wheel", e => { e.preventDefault(); zoom(Math.exp(e.deltaY*(e.deltaMode ? 0.05 : 0.0015))); }, {passive: false});
+view.addEventListener("contextmenu", e => e.preventDefault());
+new ResizeObserver(draw).observe(stage);
+window.viewerState = () => JSON.stringify({yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, target: cam.target, clamp: clampOff(), plain: +$("plain").value, glError: gl.getError()});
+setView("iso"); labels();
+render();   // first frame without waiting for requestAnimationFrame (throttled in background tabs)
+</script>
+</body>
+</html>

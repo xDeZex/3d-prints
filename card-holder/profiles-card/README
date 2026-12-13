@@ -1,0 +1,6 @@
+Stock Creality vendor profiles from OrcaSlicer v2.5.3 (Creality vendor 02.03.02.90), fetched 2026-12-10 from
+https://raw.githubusercontent.com/OrcaSlicer/OrcaSlicer/v2.5.3/resources/profiles/Creality/ (the AppImage ships them packed in Creality.opc, same vendor version).
+vendor-raw/ = the unmodified JSON files; machine.json, crpetg.json, process-0.20.json = the same values with the "inherits" chain merged (child over parent), no value edited.
+Printer 'Creality SPARKX i7 0.4 nozzle', filament 'CR-PETG @SPARKX i7-all' (the vendor name; there is no "0.4 nozzle" variant), process '0.20mm Standard @Creality SPARKX i7 0.4 nozzle'.
+Use (from repo root): PROFILES=tools/3dprint/profiles-stock tools/3dprint/slice.sh MODEL crpetg OUTDIR  (the filament arg is the file name without .json).
+Note: the stock machine start G-code has no G28 before START_PRINT; only the app prep flow (printer.sh prepare) makes that safe, do not API-start these files without it.

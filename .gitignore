@@ -1,0 +1,25 @@
+# generated output: rebuild from the sources
+*.gcode
+*.3mf
+*.stl
+*.png
+*.jpg
+*.html
+*.log
+gcode/
+__pycache__/
+venv/
+.venv/
+
+# print-watch and lamp-test captures
+card-holder/watch/
+card-holder/watch-v3/
+card-holder/lamp-test/
+
+# hand-written or downloaded files that must stay
+!oven-holder/viewer_template.html
+!card-holder/src/*.stl
+
+# kept local, not published (LAN address/local paths; third-party model of unrecorded origin)
+tests/stringing/out5/src/mon.sh
+first-print/3DBenchy.drc
